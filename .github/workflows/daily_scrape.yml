@@ -1,47 +1,70 @@
-name: 每日自动扫榜更新
-
-on:
-  schedule:
-    # UTC 00:30 = 北京时间每天早上 08:30
-    - cron: '30 0 * * *'
-  workflow_dispatch: # 允许在网页上随时手动点按钮立刻运行一次
-
-permissions:
-  contents: write
-
-jobs:
-  scrape-and-update:
-    runs-on: ubuntu-latest
-    steps:
-      - name: 拉取仓库代码
-        uses: actions/checkout@v4
-
-      - name: 配置 Python 环境
-        uses: actions/setup-python@v5
-        with:
-          python-version: '3.11'
-
-      - name: 安装番茄雷达采集器
+- name: Merge raw snapshots into data/today.json
         run: |
-          pip install git+https://github.com/WindXRan/fanqie-radar.git
+          python - << 'EOF'
+          import json, re
+          from datetime import datetime, timezone, timedelta
+          from pathlib import Path
 
-      - name: 备份昨日快照并抓取今日最新榜单
-        run: |
-          mkdir -p data
-          if [ -f data/today.json ]; then
-            cp data/today.json data/yesterday.json
-          fi
-          fanqie-radar-scrape || true
-          # 自动查找最新生成的 JSON 快照并覆盖为 data/today.json
-          LATEST_JSON=$(find . -maxdepth 3 -name "*.json" ! -name "today.json" ! -name "yesterday.json" ! -name "config.json" ! -name "ads.json" -printf "%T@ %p\n" | sort -n | tail -1 | cut -d' ' -f2-)
-          if [ -n "$LATEST_JSON" ]; then
-            cp "$LATEST_JSON" data/today.json
-          fi
+          raw_dir = Path("raw_data")
+          files = sorted(raw_dir.glob("*.json"))
+          print("发现原始快照文件:", [f.name for f in files])
 
-      - name: 自动提交最新数据回仓库
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add data/
-          git diff --staged --quiet || git commit -m "chore: 自动更新今日番茄扫榜快照"
-          git push
+          female_hints = (
+              "女频", "言情", "古言", "现言", "世情", "宫斗", "宅斗",
+              "豪门", "甜宠", "萌宝", "年代", "快穿", "青春", "幻想言情", "纯爱"
+          )
+          short_hints = ("短篇", "故事", "短故事")
+
+          def detect_channel(filename: str, raw_gender: str, cat_name: str) -> str:
+              f = filename.lower()
+              g = str(raw_gender or "").lower()
+              if any(k in f or k in g for k in ("short", "duanpian", "短篇")) or any(h in cat_name for h in short_hints):
+                  return "短篇"
+              if any(k in f or k in g for k in ("female", "girl", "woman", "nv", "女")) or any(h in cat_name for h in female_hints):
+                  return "女频"
+              if any(k in f or k in g for k in ("male", "boy", "man", "nan", "男")):
+                  return "男频"
+              return "男频"
+
+          def detect_rank_type(filename: str, raw_rank: str) -> str:
+              s = f"{filename} {raw_rank}".lower()
+              if any(k in s for k in ("new", "新书")):
+                  return "新书榜"
+              if any(k in s for k in ("surge", "rising", "飙升", "黑马")):
+                  return "飙升榜"
+              return "阅读榜"
+
+          books = []
+          for p in files:
+              raw = json.loads(p.read_text(encoding="utf-8"))
+              raw_gender = raw.get("gender") or raw.get("channel") or "" if isinstance(raw, dict) else ""
+              raw_rank = raw.get("rank_type") or raw.get("rank") or "" if isinstance(raw, dict) else ""
+              rank_type = detect_rank_type(p.name, raw_rank)
+
+              categories = raw.get("categories", []) if isinstance(raw, dict) else []
+              for cat in categories:
+                  cat_name = str(cat.get("name") or cat.get("category") or "综合").strip()
+                  channel = detect_channel(p.name, raw_gender, cat_name)
+                  for idx, b in enumerate(cat.get("books", []), start=1):
+                      item = dict(b)
+                      item["channel"] = channel
+                      item["rank_type"] = rank_type
+                      item["category"] = cat_name
+                      item["rank"] = item.get("rank") or idx
+
+                      # 字数兜底：若原生无 word_count，但有 chapters，则按均章 2200 字估算
+                      if not item.get("word_count") and not item.get("words"):
+                          ch_cnt = item.get("chapters") or item.get("chapter_count")
+                          if isinstance(ch_cnt, (int, float)) and ch_cnt > 0:
+                              item["word_count"] = int(ch_cnt * 2200)
+                      books.append(item)
+
+          cn_now = datetime.now(timezone(timedelta(hours=8)))
+          payload = {
+              "date": cn_now.strftime("%Y%m%d"),
+              "updated_at": cn_now.strftime("%Y-%m-%d %H:%M"),
+              "books": books
+          }
+          Path("data/today.json").write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+          print(f"已写入 {len(books)} 本书，女频: {sum(1 for x in books if x['channel']=='女频')} 本")
+          EOF
