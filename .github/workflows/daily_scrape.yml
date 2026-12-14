@@ -1,7 +1,43 @@
-- name: Merge raw snapshots into data/today.json
+name: Daily Fanqie Radar Scrape
+
+on:
+  schedule:
+    # 北京时间每天 09:00 = UTC 01:00
+    - cron: '0 1 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  scrape-and-publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install fanqie-radar
+        run: |
+          pip install --upgrade pip
+          pip install git+https://github.com/WindXRan/fanqie-radar.git
+
+      - name: Rotate yesterday snapshot and scrape today
+        run: |
+          mkdir -p data raw_data
+          if [ -f data/today.json ]; then
+            cp data/today.json data/yesterday.json
+          fi
+          FANQIE_INDEX_DATA_DIRS=./raw_data fanqie-radar-scrape --limit 30 --sleep 1
+
+      - name: Merge raw snapshots into data/today.json
         run: |
           python - << 'EOF'
-          import json, re
+          import json
           from datetime import datetime, timezone, timedelta
           from pathlib import Path
 
@@ -52,7 +88,6 @@
                       item["category"] = cat_name
                       item["rank"] = item.get("rank") or idx
 
-                      # 字数兜底：若原生无 word_count，但有 chapters，则按均章 2200 字估算
                       if not item.get("word_count") and not item.get("words"):
                           ch_cnt = item.get("chapters") or item.get("chapter_count")
                           if isinstance(ch_cnt, (int, float)) and ch_cnt > 0:
@@ -68,3 +103,11 @@
           Path("data/today.json").write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
           print(f"已写入 {len(books)} 本书，女频: {sum(1 for x in books if x['channel']=='女频')} 本")
           EOF
+
+      - name: Commit and push updated JSON
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/today.json data/yesterday.json
+          git diff --staged --quiet || git commit -m "chore: update fanqie daily snapshot"
+          git push
