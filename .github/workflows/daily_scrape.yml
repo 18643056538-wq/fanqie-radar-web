@@ -34,7 +34,8 @@ jobs:
             cp data/today.json data/yesterday.json
           fi
           rm -rf raw_data/*
-          FANQIE_INDEX_DATA_DIRS=./raw_data fanqie-radar-scrape --limit 30 --sleep 1 || true
+          FANQIE_INDEX_DATA_DIRS=./raw_data fanqie-radar-scrape --limit 30 --sleep 1 || \
+          (sleep 10 && FANQIE_INDEX_DATA_DIRS=./raw_data fanqie-radar-scrape --limit 30 --sleep 1.2) || true
 
       - name: Merge snapshots and enrich metadata
         run: |
@@ -116,9 +117,8 @@ jobs:
                       books.append(item)
 
           if len(books) == 0:
-              raise SystemExit("ERROR: 未抓取到任何书目！")
+              raise SystemExit("ERROR: 未抓取到任何书目（可能是番茄接口临时限流，已保留历史数据）")
 
-          # 加载元数据缓存（字数 / 评分 / 收藏 / 上架时间 / 标签）
           cache_path = Path("data/meta_cache.json")
           cache = {}
           if cache_path.exists():
@@ -138,35 +138,19 @@ jobs:
           def fetch_detail_meta(url: str) -> dict:
               res = {}
               try:
-                  resp = session.get(url, timeout=10)
+                  resp = session.get(url, timeout=8)
                   if resp.status_code != 200:
                       return res
                   html = resp.text
                   soup = BeautifulSoup(html, "html.parser")
 
-                  # 1. 优先从页面内嵌 JSON 状态读取
                   m_words = re.search(r'"word_number"\s*:\s*"?(\d+)"?', html)
                   if m_words:
                       res["word_count"] = int(m_words.group(1))
                   else:
-                      # 兜底匹配页面可见的 "xx.x万字"
                       m_w_txt = re.search(r'(\d+(?:\.\d+)?)\s*万字', soup.get_text(" ", strip=True))
                       if m_w_txt:
                           res["word_count"] = int(float(m_w_txt.group(1)) * 10000)
-
-                  m_score = re.search(r'"score"\s*:\s*"?(\d+(?:\.\d+)?)"?', html)
-                  if m_score:
-                      sc = float(m_score.group(1))
-                      if 0 < sc <= 10:
-                          res["score"] = round(sc, 1)
-
-                  m_fav = re.search(r'"(?:add_bookshelf_count|shelf_count|collect_count)"\s*:\s*"?(\d+)"?', html)
-                  if m_fav:
-                      res["favorites"] = int(m_fav.group(1))
-
-                  m_ctime = re.search(r'"create_time"\s*:\s*"?(\d{10})"?', html)
-                  if m_ctime:
-                      res["publish_time"] = datetime.fromtimestamp(int(m_ctime.group(1)), timezone(timedelta(hours=8))).strftime("%Y-%m-%d")
 
                   tag_nodes = soup.select(".info-label span, .book-label span, [class*='label'] span")
                   tags = []
@@ -180,7 +164,6 @@ jobs:
                   pass
               return res
 
-          # 优先补全「新书榜」和「飙升榜」的书籍元数据（单次最多请求 120 本新书）
           prioritized = sorted(
               books,
               key=lambda x: (0 if x.get("rank_type") in ("新书榜", "飙升榜") else 1, x.get("rank", 999))
@@ -193,25 +176,24 @@ jobs:
                   continue
               key = str(b.get("bookid") or url)
               cached = cache.get(key)
-              is_fresh = cached and (now_ts - cached.get("_ts", 0) < 3 * 86400)
+              is_fresh = cached and (now_ts - cached.get("_ts", 0) < 5 * 86400)
 
-              if not is_fresh and fetched < 120:
+              if not is_fresh and fetched < 60:
                   meta = fetch_detail_meta(url)
                   fetched += 1
                   if meta:
                       meta["_ts"] = now_ts
                       cache[key] = meta
                       cached = meta
-                  time.sleep(0.8)
+                  time.sleep(0.5)
 
               if cached:
-                  for field in ("word_count", "score", "favorites", "publish_time", "tags"):
+                  for field in ("word_count", "tags"):
                       if cached.get(field) and not b.get(field):
                           b[field] = cached[field]
 
           cache_path.write_text(json.dumps(cache, ensure_ascii=False, indent=2), encoding="utf-8")
-          enriched_cnt = sum(1 for x in books if x.get("word_count"))
-          print(f"汇总 {len(books)} 本书，本次新请求 {fetched} 本，累计已补全字数 {enriched_cnt} 本")
+          print(f"汇总 {len(books)} 本书，本次新请求 {fetched} 本")
 
           payload = {
               "date": cn_now.strftime("%Y%m%d"),
@@ -220,8 +202,9 @@ jobs:
           }
           Path("data/today.json").write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
           EOF
-          name: Commit and push updated JSON
-           run: |
+
+      - name: Commit and push updated JSON
+        run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add data/today.json data/yesterday.json data/meta_cache.json
