@@ -220,11 +220,13 @@ jobs:
           }
           Path("data/today.json").write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
           EOF
-
-      - name: Commit and push updated JSON
-        run: |
+          name: Commit and push updated JSON
+           run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add data/today.json data/yesterday.json data/meta_cache.json
-          git diff --staged --quiet || git commit -m "chore: update fanqie daily snapshot"
-          git push
+          if ! git diff --staged --quiet; then
+            git commit -m "chore: update fanqie daily snapshot"
+            git pull --rebase origin main
+            git push
+          fi
