@@ -5,11 +5,11 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="default" />
-  <meta name="apple-mobile-web-app-title" content="扫版工作台" />
+  <meta name="apple-mobile-web-app-title" content="番茄扫榜工作台" />
   <meta name="theme-color" content="#F97316" />
-  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0%25' stop-color='%23F97316'/%3E%3Cstop offset='100%25' stop-color='%23EA580C'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='64' height='64' rx='16' fill='url(%23g)'/%3E%3Ctext x='50%25' y='54%25' text-anchor='middle' dominant-baseline='middle' fill='%23FFFFFF' font-family='sans-serif' font-size='34' font-weight='800'%3E%E6%97%A7%3C/text%3E%3C/svg%3E" />
-  <link rel="apple-touch-icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 180 180'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0%25' stop-color='%23F97316'/%3E%3Cstop offset='100%25' stop-color='%23EA580C'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='180' height='180' rx='40' fill='url(%23g)'/%3E%3Ctext x='50%25' y='54%25' text-anchor='middle' dominant-baseline='middle' fill='%23FFFFFF' font-family='sans-serif' font-size='92' font-weight='800'%3E%E6%97%A7%3C/text%3E%3C/svg%3E" />
-  <title>扫版工作台 v1.1.0</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0%25' stop-color='%23F97316'/%3E%3Cstop offset='100%25' stop-color='%23EA580C'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='64' height='64' rx='16' fill='url(%23g)'/%3E%3Ctext x='50%25' y='54%25' text-anchor='middle' dominant-baseline='middle' fill='%23FFFFFF' font-family='sans-serif' font-size='34' font-weight='800'%3E%E7%95%AA%3C/text%3E%3C/svg%3E" />
+  <link rel="apple-touch-icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 180 180'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0%25' stop-color='%23F97316'/%3E%3Cstop offset='100%25' stop-color='%23EA580C'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='180' height='180' rx='40' fill='url(%23g)'/%3E%3Ctext x='50%25' y='54%25' text-anchor='middle' dominant-baseline='middle' fill='%23FFFFFF' font-family='sans-serif' font-size='92' font-weight='800'%3E%E7%95%AA%3C/text%3E%3C/svg%3E" />
+  <title>番茄扫榜工作台 v1.1.0</title>
   <style>
     /* ==================== 设计令牌与基础重置 ==================== */
     :root {
@@ -65,6 +65,11 @@
       box-sizing: border-box;
       margin: 0;
       padding: 0;
+    }
+
+    html, body {
+      overflow-x: hidden;
+      max-width: 100%;
     }
 
     body {
@@ -1783,7 +1788,7 @@
       <div class="lock-preview-banner" id="lockPreviewBanner">
         当前为「暗号锁预览模式」：输入刚才设置的临时暗号即可解锁，或点击下方退出预览。
       </div>
-      <div class="lock-title" id="lockTitle">旧句子·番茄扫版工作台</div>
+      <div class="lock-title" id="lockTitle">番茄扫榜工作台</div>
       <div class="lock-desc">请输入访问暗号以查看今日实时扫榜与黑马监控数据</div>
       <form class="lock-form" id="lockForm">
         <input
@@ -1808,10 +1813,10 @@
   <header class="topbar">
     <div class="topbar-inner">
       <div class="brand-group">
-        <div class="brand-logo" aria-hidden="true">旧</div>
+        <div class="brand-logo" aria-hidden="true">番</div>
         <div class="brand-text">
           <h1>
-            <span id="brandNameText">旧句子·番茄扫版工作台</span>
+            <span id="brandNameText">番茄扫榜工作台</span>
             <span class="version-badge" id="headerVersionBadge">v1.1.0</span>
           </h1>
           <div class="meta-sub">
@@ -2020,7 +2025,7 @@
   <!-- ==================== 页脚 ==================== -->
   <footer class="footer">
     <div class="footer-inner">
-      <div><strong id="footerBrandVersion">旧句子·番茄扫版工作台 · v1.1.0</strong> ｜ 零依赖单文件在线/离线通用版</div>
+      <div><strong id="footerBrandVersion">番茄扫榜工作台 · v1.1.0</strong> ｜ 零依赖单文件在线/离线通用版</div>
       <div id="footerUpdateTime">数据更新：加载中...</div>
     </div>
   </footer>
@@ -2128,13 +2133,13 @@
 
   <script>
     /* =========================================================================
-     *  顶层全局配置（部署上线前可按需修改）
-     *  - accessPasscode: 留空 '' 则直接进入；填入任意字符串（如 '2026'）即开启暗号锁
-     *  - todayDataUrl / yesterdayDataUrl: 同目录下每日自动更新的 JSON 快照路径
+     * 顶层全局配置（部署上线前可按需修改）
+     * - accessPasscode: 留空 '' 则直接进入；填入任意字符串（如 '2026'）即开启暗号锁
+     * - todayDataUrl / yesterdayDataUrl: 同目录下每日自动更新的 JSON 快照路径
      * ========================================================================= */
     const WORKBENCH_CONFIG = {
       version: "v1.1.0",
-      brandName: "旧句子·番茄扫版工作台",
+      brandName: "番茄扫榜工作台",
       accessPasscode: "14725800.",
       todayDataUrl: "./data/today.json",
       yesterdayDataUrl: "./data/yesterday.json"
@@ -3405,7 +3410,7 @@
         const a = document.createElement("a");
         const dateTag = getNowTimestamp().slice(0, 10).replace(/-/g, "");
         a.href = url;
-        a.download = `旧句子_番茄扫版日报_${dateTag}.csv`;
+        a.download = `番茄扫榜日报_${dateTag}.csv`;
         document.body.appendChild(a);
         a.click();
         document.body.removeChild(a);
