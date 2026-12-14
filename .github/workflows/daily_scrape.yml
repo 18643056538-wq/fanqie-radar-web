@@ -26,13 +26,16 @@ jobs:
           pip install --upgrade pip
           pip install git+https://github.com/WindXRan/fanqie-radar.git
 
-      - name: Rotate yesterday snapshot and scrape today
+      - name: Backup yesterday and scrape today
         run: |
           mkdir -p data raw_data
           if [ -f data/today.json ]; then
             cp data/today.json data/yesterday.json
           fi
-          FANQIE_INDEX_DATA_DIRS=./raw_data fanqie-radar-scrape --limit 30 --sleep 1
+          rm -rf raw_data/*
+          FANQIE_INDEX_DATA_DIRS=./raw_data fanqie-radar-scrape --limit 30 --sleep 1 || true
+          echo "=== 检查工作目录生成的文件 ==="
+          find . -maxdepth 3 -name "*.json"
 
       - name: Merge raw snapshots into data/today.json
         run: |
@@ -41,9 +44,13 @@ jobs:
           from datetime import datetime, timezone, timedelta
           from pathlib import Path
 
-          raw_dir = Path("raw_data")
-          files = sorted(raw_dir.glob("*.json"))
-          print("发现原始快照文件:", [f.name for f in files])
+          # 排除 today.json 和 yesterday.json，收集所有新抓取的原始 JSON
+          ignore_names = {"today.json", "yesterday.json", "package.json", "tsconfig.json"}
+          files = [
+              p for p in sorted(Path(".").rglob("*.json"))
+              if p.name not in ignore_names and ".git" not in p.parts
+          ]
+          print("扫描到的原始快照文件:", [str(f) for f in files])
 
           female_hints = (
               "女频", "言情", "古言", "现言", "世情", "宫斗", "宅斗",
@@ -72,20 +79,43 @@ jobs:
 
           books = []
           for p in files:
-              raw = json.loads(p.read_text(encoding="utf-8"))
+              try:
+                  raw = json.loads(p.read_text(encoding="utf-8"))
+              except Exception as e:
+                  print(f"跳过无法解析的文件 {p}: {e}")
+                  continue
+
+              if files and p == files[0]:
+                  print(f"样本文件 {p.name} 顶层结构:", type(raw).__name__, list(raw.keys()) if isinstance(raw, dict) else len(raw))
+
               raw_gender = raw.get("gender") or raw.get("channel") or "" if isinstance(raw, dict) else ""
               raw_rank = raw.get("rank_type") or raw.get("rank") or "" if isinstance(raw, dict) else ""
               rank_type = detect_rank_type(p.name, raw_rank)
 
-              categories = raw.get("categories", []) if isinstance(raw, dict) else []
-              for cat in categories:
-                  cat_name = str(cat.get("name") or cat.get("category") or "综合").strip()
-                  channel = detect_channel(p.name, raw_gender, cat_name)
-                  for idx, b in enumerate(cat.get("books", []), start=1):
+              # 兼容多种 JSON 返回格式
+              cat_blocks = []
+              if isinstance(raw, list):
+                  cat_blocks.append(("综合", raw))
+              elif isinstance(raw, dict):
+                  if isinstance(raw.get("categories"), list):
+                      for cat in raw["categories"]:
+                          if isinstance(cat, dict):
+                              cat_blocks.append((cat.get("name") or cat.get("category") or "综合", cat.get("books") or []))
+                  elif isinstance(raw.get("books"), list):
+                      cat_blocks.append((raw.get("category") or "综合", raw["books"]))
+                  elif isinstance(raw.get("data"), list):
+                      cat_blocks.append((raw.get("category") or "综合", raw["data"]))
+
+              for cat_name, book_list in cat_blocks:
+                  cat_str = str(cat_name).strip()
+                  channel = detect_channel(p.name, raw_gender, cat_str)
+                  for idx, b in enumerate(book_list, start=1):
+                      if not isinstance(b, dict):
+                          continue
                       item = dict(b)
                       item["channel"] = channel
                       item["rank_type"] = rank_type
-                      item["category"] = cat_name
+                      item["category"] = cat_str
                       item["rank"] = item.get("rank") or idx
 
                       if not item.get("word_count") and not item.get("words"):
@@ -94,6 +124,12 @@ jobs:
                               item["word_count"] = int(ch_cnt * 2200)
                       books.append(item)
 
+          print(f"汇总结果：共 {len(books)} 本书（男频 {sum(1 for x in books if x['channel']=='男频')} / 女频 {sum(1 for x in books if x['channel']=='女频')} / 短篇 {sum(1 for x in books if x['channel']=='短篇')}）")
+
+          # 保护机制：只有真正抓到数据时才覆盖 today.json，防止空结果洗掉历史数据
+          if len(books) == 0:
+              raise SystemExit("ERROR: 未抓取到任何书目，请查看上方日志中样本文件的顶层结构与原始快照列表！")
+
           cn_now = datetime.now(timezone(timedelta(hours=8)))
           payload = {
               "date": cn_now.strftime("%Y%m%d"),
@@ -101,7 +137,6 @@ jobs:
               "books": books
           }
           Path("data/today.json").write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
-          print(f"已写入 {len(books)} 本书，女频: {sum(1 for x in books if x['channel']=='女频')} 本")
           EOF
 
       - name: Commit and push updated JSON
