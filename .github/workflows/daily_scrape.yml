@@ -21,9 +21,10 @@ jobs:
         with:
           python-version: '3.11'
 
-      - name: Install fanqie-radar
+      - name: Install dependencies
         run: |
           pip install --upgrade pip
+          pip install requests beautifulsoup4
           pip install git+https://github.com/WindXRan/fanqie-radar.git
 
       - name: Backup yesterday and scrape today
@@ -34,23 +35,23 @@ jobs:
           fi
           rm -rf raw_data/*
           FANQIE_INDEX_DATA_DIRS=./raw_data fanqie-radar-scrape --limit 30 --sleep 1 || true
-          echo "=== 检查工作目录生成的文件 ==="
-          find . -maxdepth 3 -name "*.json"
 
-      - name: Merge raw snapshots into data/today.json
+      - name: Merge snapshots and enrich metadata
         run: |
           python - << 'EOF'
           import json
+          import re
+          import time
           from datetime import datetime, timezone, timedelta
           from pathlib import Path
+          import requests
+          from bs4 import BeautifulSoup
 
-          # 排除 today.json 和 yesterday.json，收集所有新抓取的原始 JSON
-          ignore_names = {"today.json", "yesterday.json", "package.json", "tsconfig.json"}
+          ignore_names = {"today.json", "yesterday.json", "meta_cache.json", "package.json", "tsconfig.json"}
           files = [
               p for p in sorted(Path(".").rglob("*.json"))
               if p.name not in ignore_names and ".git" not in p.parts
           ]
-          print("扫描到的原始快照文件:", [str(f) for f in files])
 
           female_hints = (
               "女频", "言情", "古言", "现言", "世情", "宫斗", "宅斗",
@@ -81,18 +82,13 @@ jobs:
           for p in files:
               try:
                   raw = json.loads(p.read_text(encoding="utf-8"))
-              except Exception as e:
-                  print(f"跳过无法解析的文件 {p}: {e}")
+              except Exception:
                   continue
-
-              if files and p == files[0]:
-                  print(f"样本文件 {p.name} 顶层结构:", type(raw).__name__, list(raw.keys()) if isinstance(raw, dict) else len(raw))
 
               raw_gender = raw.get("gender") or raw.get("channel") or "" if isinstance(raw, dict) else ""
               raw_rank = raw.get("rank_type") or raw.get("rank") or "" if isinstance(raw, dict) else ""
               rank_type = detect_rank_type(p.name, raw_rank)
 
-              # 兼容多种 JSON 返回格式
               cat_blocks = []
               if isinstance(raw, list):
                   cat_blocks.append(("综合", raw))
@@ -117,20 +113,106 @@ jobs:
                       item["rank_type"] = rank_type
                       item["category"] = cat_str
                       item["rank"] = item.get("rank") or idx
-
-                      if not item.get("word_count") and not item.get("words"):
-                          ch_cnt = item.get("chapters") or item.get("chapter_count")
-                          if isinstance(ch_cnt, (int, float)) and ch_cnt > 0:
-                              item["word_count"] = int(ch_cnt * 2200)
                       books.append(item)
 
-          print(f"汇总结果：共 {len(books)} 本书（男频 {sum(1 for x in books if x['channel']=='男频')} / 女频 {sum(1 for x in books if x['channel']=='女频')} / 短篇 {sum(1 for x in books if x['channel']=='短篇')}）")
-
-          # 保护机制：只有真正抓到数据时才覆盖 today.json，防止空结果洗掉历史数据
           if len(books) == 0:
-              raise SystemExit("ERROR: 未抓取到任何书目，请查看上方日志中样本文件的顶层结构与原始快照列表！")
+              raise SystemExit("ERROR: 未抓取到任何书目！")
+
+          # 加载元数据缓存（字数 / 评分 / 收藏 / 上架时间 / 标签）
+          cache_path = Path("data/meta_cache.json")
+          cache = {}
+          if cache_path.exists():
+              try:
+                  cache = json.loads(cache_path.read_text(encoding="utf-8"))
+              except Exception:
+                  cache = {}
 
           cn_now = datetime.now(timezone(timedelta(hours=8)))
+          now_ts = cn_now.timestamp()
+
+          session = requests.Session()
+          session.headers.update({
+              "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36"
+          })
+
+          def fetch_detail_meta(url: str) -> dict:
+              res = {}
+              try:
+                  resp = session.get(url, timeout=10)
+                  if resp.status_code != 200:
+                      return res
+                  html = resp.text
+                  soup = BeautifulSoup(html, "html.parser")
+
+                  # 1. 优先从页面内嵌 JSON 状态读取
+                  m_words = re.search(r'"word_number"\s*:\s*"?(\d+)"?', html)
+                  if m_words:
+                      res["word_count"] = int(m_words.group(1))
+                  else:
+                      # 兜底匹配页面可见的 "xx.x万字"
+                      m_w_txt = re.search(r'(\d+(?:\.\d+)?)\s*万字', soup.get_text(" ", strip=True))
+                      if m_w_txt:
+                          res["word_count"] = int(float(m_w_txt.group(1)) * 10000)
+
+                  m_score = re.search(r'"score"\s*:\s*"?(\d+(?:\.\d+)?)"?', html)
+                  if m_score:
+                      sc = float(m_score.group(1))
+                      if 0 < sc <= 10:
+                          res["score"] = round(sc, 1)
+
+                  m_fav = re.search(r'"(?:add_bookshelf_count|shelf_count|collect_count)"\s*:\s*"?(\d+)"?', html)
+                  if m_fav:
+                      res["favorites"] = int(m_fav.group(1))
+
+                  m_ctime = re.search(r'"create_time"\s*:\s*"?(\d{10})"?', html)
+                  if m_ctime:
+                      res["publish_time"] = datetime.fromtimestamp(int(m_ctime.group(1)), timezone(timedelta(hours=8))).strftime("%Y-%m-%d")
+
+                  tag_nodes = soup.select(".info-label span, .book-label span, [class*='label'] span")
+                  tags = []
+                  for node in tag_nodes:
+                      t = node.get_text(strip=True)
+                      if 1 < len(t) <= 10 and t not in {"连载中", "已完结"}:
+                          tags.append(t)
+                  if tags:
+                      res["tags"] = list(dict.fromkeys(tags))[:6]
+              except Exception:
+                  pass
+              return res
+
+          # 优先补全「新书榜」和「飙升榜」的书籍元数据（单次最多请求 120 本新书）
+          prioritized = sorted(
+              books,
+              key=lambda x: (0 if x.get("rank_type") in ("新书榜", "飙升榜") else 1, x.get("rank", 999))
+          )
+
+          fetched = 0
+          for b in prioritized:
+              url = b.get("url") or (f"https://fanqienovel.com/page/{b.get('bookid')}" if b.get("bookid") else "")
+              if not url:
+                  continue
+              key = str(b.get("bookid") or url)
+              cached = cache.get(key)
+              is_fresh = cached and (now_ts - cached.get("_ts", 0) < 3 * 86400)
+
+              if not is_fresh and fetched < 120:
+                  meta = fetch_detail_meta(url)
+                  fetched += 1
+                  if meta:
+                      meta["_ts"] = now_ts
+                      cache[key] = meta
+                      cached = meta
+                  time.sleep(0.8)
+
+              if cached:
+                  for field in ("word_count", "score", "favorites", "publish_time", "tags"):
+                      if cached.get(field) and not b.get(field):
+                          b[field] = cached[field]
+
+          cache_path.write_text(json.dumps(cache, ensure_ascii=False, indent=2), encoding="utf-8")
+          enriched_cnt = sum(1 for x in books if x.get("word_count"))
+          print(f"汇总 {len(books)} 本书，本次新请求 {fetched} 本，累计已补全字数 {enriched_cnt} 本")
+
           payload = {
               "date": cn_now.strftime("%Y%m%d"),
               "updated_at": cn_now.strftime("%Y-%m-%d %H:%M"),
@@ -143,6 +225,6 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add data/today.json data/yesterday.json
+          git add data/today.json data/yesterday.json data/meta_cache.json
           git diff --staged --quiet || git commit -m "chore: update fanqie daily snapshot"
           git push
